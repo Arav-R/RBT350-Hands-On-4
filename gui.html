@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sketch to Robot</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #f4f3ef; --card: #ffffff; --ink: #1c1c1e; --muted: #6b6b70; --line: #e4e2dc;
+    --mine: #23262b; --plan: #8a8fa0; --cmd: #2f6fde; --meas: #e5562b; --ok: #1f7a4d;
+    --warn: #b7791f; --bad: #c0392b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 14px; padding: 16px 24px 4px; }
+  header h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  .pill { font-size: 12px; padding: 3px 10px; border-radius: 99px; background: #e9e7e1; color: var(--muted); }
+  .pill.drawing { background: #fde9e2; color: var(--meas); }
+  .pill.idle { background: #e3f1e9; color: var(--ok); }
+  .pill.error { background: #f8e1de; color: var(--bad); }
+  .tag { font-size: 12px; color: var(--muted); margin-left: auto; }
+  main { display: grid; grid-template-columns: minmax(380px, 680px) 320px; gap: 20px; padding: 12px 24px 24px;
+         justify-content: center; align-items: start; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  #stage { position: relative; aspect-ratio: 1; width: 100%; touch-action: none; cursor: crosshair; }
+  #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 10px; }
+  .hint { color: var(--muted); font-size: 12.5px; margin-top: 10px; display: flex; justify-content: space-between; gap: 10px; }
+  aside { display: flex; flex-direction: column; gap: 14px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; border: 1px solid var(--line); background: #fafaf8; color: var(--ink);
+           padding: 8px 12px; border-radius: 9px; cursor: pointer; }
+  button:hover:not(:disabled) { background: #f0efea; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); flex: 1; padding: 11px; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #000; }
+  button.stop { background: var(--bad); color: #fff; border-color: var(--bad); }
+  button.stop:hover:not(:disabled) { background: #a5281c; }
+  label.tog { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+  .sw { width: 22px; height: 4px; border-radius: 2px; display: inline-block; }
+  .stat { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  .stat:last-child { border-bottom: 0; }
+  .stat b { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .bar { height: 6px; background: #eceae4; border-radius: 3px; overflow: hidden; margin: 6px 0 10px; }
+  .bar > div { height: 100%; width: 0; background: var(--meas); transition: width .15s; }
+  #spark { width: 100%; height: 70px; display: block; }
+  #msg { min-height: 20px; font-size: 13px; color: var(--muted); }
+  #msg.err { color: var(--bad); }
+  input[type=range] { width: 100%; }
+  .motor { display: grid; grid-template-columns: 12px 1fr auto auto; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #c9c5bb; }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); animation: blink 1s infinite; } .dot.off { background: #c9c5bb; }
+  .motor .num { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+  .motor .err { grid-column: 2 / 5; color: var(--bad); font-size: 12px; margin-top: -2px; }
+  @keyframes blink { 50% { opacity: .3; } }
+  @media (max-width: 1040px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sketch → Robot</h1>
+  <span id="status" class="pill">connecting…</span>
+  <span id="backend" class="tag"></span>
+</header>
+<main>
+  <section class="card">
+    <div id="stage">
+      <canvas id="bg"></canvas>
+      <canvas id="fg"></canvas>
+    </div>
+    <div class="hint">
+      <span>Press and hold the touchpad (or use three-finger drag) while moving to draw. 1 grid square = 10 mm on the paper.</span>
+      <span id="cursor"></span>
+    </div>
+  </section>
+
+  <aside>
+    <div class="card">
+      <div class="row" style="margin-bottom:8px">
+        <button id="drawBtn" class="primary">Draw on robot</button>
+        <button id="stopBtn" class="stop" disabled>Stop</button>
+      </div>
+      <div class="row">
+        <button id="undoBtn">Undo</button>
+        <button id="clearBtn">Clear</button>
+        <button id="clearTraceBtn">Clear trace</button>
+      </div>
+      <div id="msg" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Arm</h2>
+      <div class="row" style="margin-bottom:8px">
+        <button id="parkBtn" title="Lift the pen and move 3 cm above the centre of the paper">Park above paper</button>
+        <button id="releaseBtn" title="Torque off - move the arm by hand">Release</button>
+        <button id="holdBtn" title="Torque on - hold where it is">Hold</button>
+      </div>
+      <div id="motors"></div>
+      <div class="row" style="margin-top:8px"><button id="resetBtn" title="Clears overload errors. The arm goes limp - support it.">Reset motors</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Add a shape</h2>
+      <div class="row" style="margin-bottom:8px">
+        <button data-shape="circle">Circle</button>
+        <button data-shape="triangle">Triangle</button>
+        <button data-shape="square">Square</button>
+      </div>
+      <label style="font-size:12.5px;color:var(--muted)">Size <b id="sizeVal">40</b> mm</label>
+      <input id="size" type="range" min="15" max="55" value="40">
+    </div>
+
+    <div class="card">
+      <h2>Live</h2>
+      <div class="bar"><div id="prog"></div></div>
+      <div class="stat"><span>Plan</span><b id="planInfo">–</b></div>
+      <div class="stat"><span>Time left</span><b id="tleft">–</b></div>
+      <div class="stat"><span>Pen height (encoders)</span><b id="hnow">–</b></div>
+      <div class="stat"><span>Tracking error</span><b id="terr">–</b></div>
+      <div class="stat"><span>Sag correction</span><b id="sag">–</b></div>
+      <h2 style="margin-top:12px">Pen height vs paper</h2>
+      <canvas id="spark"></canvas>
+    </div>
+
+    <div class="card">
+      <h2>Layers</h2>
+      <label class="tog"><input type="checkbox" id="lMine" checked><span class="sw" style="background:var(--mine)"></span>My drawing</label>
+      <label class="tog"><input type="checkbox" id="lPlan" checked><span class="sw" style="background:var(--plan)"></span>Planned pen path</label>
+      <label class="tog"><input type="checkbox" id="lCmd" checked><span class="sw" style="background:var(--cmd)"></span>Commanded pen</label>
+      <label class="tog"><input type="checkbox" id="lMeas" checked><span class="sw" style="background:var(--meas)"></span>Measured pen (encoders)</label>
+      <label class="tog" style="margin-top:6px"><input type="checkbox" id="flip">Flip view 180° (facing the robot)</label>
+    </div>
+  </aside>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const stage = $("stage"), bg = $("bg"), fg = $("fg");
+let cfg = null, half = 40, flip = false;
+let strokes = [], cur = null;          // my drawing, in paper mm [u, v]
+let plan = null;                       // {path:[[u,v]], down:[0/1]}
+let trace = [];                        // [cu, cv, mu, mv, h, down]
+let since = 0, job = 0, status = "idle", planSeconds = 0, startTime = 0;
+let previewTimer = null;
+
+// ---- coordinates: paper (u away from robot, v to robot's left) <-> canvas px
+function size() { return stage.clientWidth; }
+function toPx(u, v) {
+  const s = size() / (2 * half), sg = flip ? -1 : 1;
+  return [size() / 2 + sg * (-v) * s, size() / 2 - sg * u * s];
+}
+function toMm(x, y) {
+  const s = size() / (2 * half), sg = flip ? -1 : 1;
+  return [sg * (size() / 2 - y) / s, -sg * (x - size() / 2) / s];
+}
+
+function fit(c) {
+  const dpr = window.devicePixelRatio || 1, w = size();
+  c.width = w * dpr; c.height = w * dpr;
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); return g;
+}
+
+// ---- background: grid, reachable area, robot marker
+function drawBg() {
+  const g = fit(bg), w = size(), css = getComputedStyle(document.body);
+  g.fillStyle = "#fffefb"; g.fillRect(0, 0, w, w);
+  if (cfg) {
+    const c = cfg.reach.coords_mm, ok = cfg.reach.ok, step = c[1] - c[0];
+    g.fillStyle = "rgba(120,115,105,0.13)";
+    for (let i = 0; i < c.length; i++) for (let j = 0; j < c.length; j++) {
+      if (ok[i][j]) continue;
+      const [x0, y0] = toPx(c[i] - step / 2, c[j] - step / 2), [x1, y1] = toPx(c[i] + step / 2, c[j] + step / 2);
+      g.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0) + .5, Math.abs(y1 - y0) + .5);
+    }
+  }
+  for (let m = -half; m <= half; m += 5) {
+    g.strokeStyle = m % 10 === 0 ? "#e6e3db" : "#f1efe9"; g.lineWidth = m === 0 ? 1.4 : 1;
+    if (m === 0) g.strokeStyle = "#d8d4ca";
+    let [x0, y0] = toPx(m, -half), [x1, y1] = toPx(m, half);
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    [x0, y0] = toPx(-half, m); [x1, y1] = toPx(half, m);
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+  }
+  // robot base direction (towards -u)
+  const [bx, by] = toPx(-half + 3, 0);
+  g.fillStyle = "#9a968c"; g.font = "600 11px -apple-system, sans-serif"; g.textAlign = "center";
+  g.fillText(flip ? "▲ robot" : "robot ▼", bx, by + (flip ? -2 : 6));
+}
+
+// ---- foreground: everything that changes
+function poly(g, pts, color, width, dash) {
+  if (pts.length < 2) return;
+  g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash || []); g.lineJoin = g.lineCap = "round";
+  g.beginPath(); pts.forEach((p, i) => { const [x, y] = toPx(p[0], p[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+  g.stroke(); g.setLineDash([]);
+}
+function runs(arr, keyDown, pick) { // split by pen state
+  const out = []; let curRun = null, st = null;
+  for (const p of arr) {
+    const dn = keyDown(p);
+    if (dn !== st) { if (curRun) out.push([st, curRun]); curRun = curRun ? [curRun[curRun.length - 1]] : []; st = dn; }
+    curRun.push(pick(p));
+  }
+  if (curRun) out.push([st, curRun]); return out;
+}
+function render() {
+  const g = fit(fg);
+  const L = id => $(id).checked;
+  if (plan && L("lPlan")) {
+    const pts = plan.path.map((p, i) => [p[0], p[1], plan.down[i]]);
+    for (const [dn, r] of runs(pts, p => p[2], p => p))
+      poly(g, r, dn ? "rgba(138,143,160,.55)" : "rgba(138,143,160,.35)", dn ? 5 : 1, dn ? [] : [3, 4]);
+  }
+  if (L("lMine")) for (const s of strokes.concat(cur ? [cur] : [])) poly(g, s, "#23262b", 2.2);
+  if (trace.length) {
+    if (L("lCmd")) for (const [dn, r] of runs(trace, p => p[5], p => [p[0], p[1]]))
+      poly(g, r, dn ? "rgba(47,111,222,.9)" : "rgba(47,111,222,.35)", dn ? 1.6 : 1, dn ? [] : [2, 3]);
+    if (L("lMeas")) for (const [dn, r] of runs(trace, p => p[5] && p[4] < 1.0, p => [p[2], p[3]]))
+      poly(g, r, dn ? "rgba(229,86,43,.85)" : "rgba(229,86,43,.3)", dn ? 3 : 1, dn ? [] : [2, 3]);
+    const last = trace[trace.length - 1];
+    if (L("lCmd")) { const [x, y] = toPx(last[0], last[1]); g.fillStyle = "#2f6fde"; g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill(); }
+    if (L("lMeas") && status !== "idle") {
+      const [x, y] = toPx(last[2], last[3]);
+      g.fillStyle = "rgba(229,86,43,.18)"; g.beginPath(); g.arc(x, y, 12, 0, 7); g.fill();
+      g.fillStyle = "#e5562b"; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill();
+    }
+  }
+  drawSpark();
+}
+
+function drawSpark() {
+  const c = $("spark"), dpr = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  c.width = w * dpr; c.height = h * dpr; const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const data = trace.slice(-400).map(p => p[4]);
+  const lo = -8, hi = 20, y = v => h - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * h;
+  g.fillStyle = "rgba(31,122,77,.08)"; g.fillRect(0, y(0), w, h - y(0));
+  g.strokeStyle = "#c9c5bb"; g.beginPath(); g.moveTo(0, y(0)); g.lineTo(w, y(0)); g.stroke();
+  g.fillStyle = "#9a968c"; g.font = "10px -apple-system, sans-serif"; g.fillText("paper", 4, y(0) - 3);
+  if (data.length < 2) return;
+  g.strokeStyle = "#e5562b"; g.lineWidth = 1.5; g.beginPath();
+  data.forEach((v, i) => { const x = i / 399 * w; i ? g.lineTo(x, y(v)) : g.moveTo(x, y(v)); }); g.stroke();
+}
+
+// ---- drawing input (touchpad / mouse)
+stage.addEventListener("pointerdown", e => {
+  if (status === "drawing" || status === "stopping") return;
+  stage.setPointerCapture(e.pointerId);
+  const r = stage.getBoundingClientRect(); cur = [toMm(e.clientX - r.left, e.clientY - r.top)];
+  plan = null; render();
+});
+stage.addEventListener("pointermove", e => {
+  const r = stage.getBoundingClientRect(), p = toMm(e.clientX - r.left, e.clientY - r.top);
+  $("cursor").textContent = `u ${p[0].toFixed(0)}  v ${p[1].toFixed(0)} mm`;
+  if (!cur) return;
+  const last = cur[cur.length - 1];
+  if (Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.3) { cur.push(p); render(); }
+});
+function endStroke() {
+  if (!cur) return;
+  if (cur.length > 1) strokes.push(cur);
+  cur = null; render(); schedulePreview();
+}
+stage.addEventListener("pointerup", endStroke);
+stage.addEventListener("pointercancel", endStroke);
+
+// ---- shapes (same geometry as drawer.py)
+function shape(name, s) {
+  const pts = [];
+  if (name === "circle") for (let i = 0; i <= 120; i++) { const t = i / 120 * 2 * Math.PI; pts.push([s / 2 * Math.cos(t), s / 2 * Math.sin(t)]); }
+  else {
+    const n = name === "triangle" ? 3 : 4, rot = n === 3 ? Math.PI / 2 : Math.PI / 4, R = s / (2 * Math.sin(Math.PI / n));
+    for (let i = 0; i <= n; i++) { const t = rot + i * 2 * Math.PI / n; pts.push([R * Math.cos(t), R * Math.sin(t)]); }
+  }
+  return pts;
+}
+document.querySelectorAll("[data-shape]").forEach(b => b.onclick = () => {
+  strokes.push(shape(b.dataset.shape, +$("size").value)); render(); schedulePreview();
+});
+$("size").oninput = () => $("sizeVal").textContent = $("size").value;
+
+// ---- buttons
+$("undoBtn").onclick = () => { strokes.pop(); plan = null; render(); schedulePreview(); };
+$("clearBtn").onclick = () => { strokes = []; plan = null; setMsg(""); $("planInfo").textContent = "–"; render(); };
+$("clearTraceBtn").onclick = () => { trace = []; render(); };
+$("drawBtn").onclick = async () => {
+  if (!strokes.length) return setMsg("Draw something first", true);
+  const r = await api("/api/draw", { strokes });
+  if (r.error) return setMsg(r.error, true);
+  trace = []; job = r.job; planSeconds = r.seconds; startTime = performance.now(); setMsg("");
+  status = "drawing"; updateButtons();
+};
+$("stopBtn").onclick = () => api("/api/stop", {});
+async function act(path, body, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
+  const r = await api(path, body || {});
+  if (r.error) setMsg(r.error, true); else setMsg("");
+  setTimeout(pollHealth, 300);
+}
+$("parkBtn").onclick = () => act("/api/park");
+$("releaseBtn").onclick = () => act("/api/torque", { on: false }, "Torque turns OFF and the arm goes limp. Support it with your hand.");
+$("holdBtn").onclick = () => act("/api/torque", { on: true });
+$("resetBtn").onclick = () => act("/api/reset_motors", {}, "Reboot the motors to clear errors? The arm goes limp - support it, then press Hold.");
+
+async function pollHealth() {
+  const h = await api("/api/health");
+  if (h.motors) {
+    $("motors").innerHTML = h.motors.map(m => {
+      const cls = m.errors.length ? "bad" : (m.torque ? "ok" : "off");
+      const st = m.errors.length ? "" : (m.torque ? "" : " (released)");
+      return `<div class="motor"><span class="dot ${cls}"></span><span>${m.name}${st}</span>` +
+             `<span class="num">${m.temp_c.toFixed(0)}°C</span><span class="num">${Math.abs(m.load_pct).toFixed(0)}% load</span>` +
+             (m.errors.length ? `<span class="err">${m.errors.join(", ")} - press Reset motors</span>` : "") + `</div>`;
+    }).join("");
+  }
+}
+setInterval(() => { if (status === "idle" || status === "error") pollHealth(); }, 2000);
+["lMine", "lPlan", "lCmd", "lMeas"].forEach(id => $(id).onchange = render);
+$("flip").onchange = () => { flip = $("flip").checked; drawBg(); render(); };
+
+function setMsg(t, err) { $("msg").textContent = t; $("msg").className = err ? "err" : ""; }
+function updateButtons() {
+  const busy = status === "drawing" || status === "stopping" || status === "moving";
+  $("drawBtn").disabled = busy; $("stopBtn").disabled = !(status === "drawing" || status === "stopping");
+  ["undoBtn", "clearBtn", "parkBtn", "releaseBtn", "holdBtn", "resetBtn"].forEach(id => $(id).disabled = busy);
+}
+async function api(path, body) {
+  try {
+    const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+    return await r.json();
+  } catch (e) { return { error: "Server not reachable" }; }
+}
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  if (!strokes.length) { plan = null; render(); return; }
+  previewTimer = setTimeout(async () => {
+    const r = await api("/api/preview", { strokes });
+    if (r.error) { plan = null; setMsg(r.error.includes("unreachable") ? "Part of the drawing is outside the reachable area (shaded)" : r.error, true); }
+    else {
+      plan = r; setMsg("");
+      $("planInfo").textContent = `${r.strokes} stroke${r.strokes === 1 ? "" : "s"} · ~${Math.round(r.seconds)} s`;
+    }
+    render();
+  }, 350);
+}
+
+// ---- live polling
+async function poll() {
+  const s = await api(`/api/state?since=${since}`);
+  if (!s.error) {
+    const st = s.status;
+    $("status").textContent = { idle: "ready", drawing: "drawing", stopping: "stopping", moving: "moving", error: "error" }[st] || st;
+    $("status").className = "pill " + (st === "stopping" || st === "moving" ? "drawing" : st);
+    if (st === "error") setMsg(s.message, true);
+    else if (status !== "idle" && st === "idle") { setMsg(s.message); pollHealth(); }
+    else if (st === "moving") setMsg(s.message);
+    status = st; updateButtons();
+    if (s.points.length) { trace.push(...s.points); }
+    since = s.next;
+    $("prog").style.width = (s.progress * 100).toFixed(1) + "%";
+    if (trace.length) {
+      const recent = trace.slice(-30), last = trace[trace.length - 1];
+      $("hnow").textContent = `${last[4] >= 0 ? "+" : ""}${last[4].toFixed(1)} mm`;
+      const err = recent.reduce((a, p) => a + Math.hypot(p[0] - p[2], p[1] - p[3]), 0) / recent.length;
+      $("terr").textContent = `${err.toFixed(1)} mm`;
+    }
+    if (s.sag_correction_deg) $("sag").textContent = s.sag_correction_deg.map(v => v.toFixed(1)).join(" / ") + "°";
+    $("tleft").textContent = st === "drawing" ? Math.max(0, planSeconds - (performance.now() - startTime) / 1000).toFixed(0) + " s" : "–";
+    if (s.points.length || st !== "idle") render();
+  } else {
+    $("status").textContent = "offline"; $("status").className = "pill error";
+  }
+  setTimeout(poll, status === "drawing" || status === "stopping" || status === "moving" ? 100 : 500);
+}
+
+async function init() {
+  cfg = await api("/api/config");
+  if (cfg.error) { setTimeout(init, 1000); return; }
+  half = cfg.half_mm;
+  $("backend").textContent = cfg.backend === "robot" ? "connected to robot" : "demo mode (no robot)";
+  drawBg(); render(); poll(); pollHealth();
+}
+new ResizeObserver(() => { drawBg(); render(); }).observe(stage);
+init();
+</script>
+</body>
+</html>
