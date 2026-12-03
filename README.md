@@ -6,6 +6,12 @@ browser GUI; the robot plans the pen path, solves inverse kinematics for the pen
 tip, and reproduces the drawing while the GUI overlays the pen position measured
 by the joint encoders.
 
+![Touchpad GUI after the robot wrote "Arav": the drawing (black), commanded pen path (blue) and encoder-measured pen path (orange)](media/gui_screenshot.png)
+
+*The GUI after the robot wrote "Arav". Black is the touchpad drawing, blue is
+the commanded pen path, and orange is the pen position measured by the joint
+encoders (solid while the pen is down, dotted while lifted).*
+
 ![Commanded vs encoder-measured pen path for a 5 cm square](media/encoder_trace.png)
 
 ## Files
